@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Age Check</title>
+    <style>
+      body {
+        font-family: system-ui, sans-serif;
+        max-width: 32rem;
+        margin: 4rem auto;
+        padding: 0 1rem;
+        line-height: 1.5;
+      }
+      button {
+        font: inherit;
+        padding: 0.6rem 1.2rem;
+      }
+      #gate > .state {
+        display: none;
+        margin-top: 1.5rem;
+      }
+      #gate[data-state="idle"] .idle,
+      #gate[data-state="checking"] .checking,
+      #gate[data-state="verified"] .verified,
+      #gate[data-state="unsent"] .unsent,
+      #gate[data-state="failed"] .failed,
+      #gate[data-state="error"] .error,
+      #gate[data-state="rejected"] .rejected {
+        display: block;
+      }
+      #gate[data-state="checking"] button {
+        pointer-events: none;
+        opacity: 0.5;
+      }
+      .verified {
+        color: #157347;
+      }
+      .unsent,
+      .failed,
+      .error,
+      .rejected {
+        color: #b02a37;
+      }
+      code {
+        background: rgba(128, 128, 128, 0.18);
+        padding: 0.1rem 0.3rem;
+        border-radius: 0.2rem;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Age Check</h1>
+    <p>
+      The room you asked to join admits accounts that have proved they are over 18 with a wallet.
+      This page checks your age with the wallet on your phone.
+    </p>
+
+    <div id="gate" data-state="idle">
+      <button onclick="startCheck()">Check my age</button>
+
+      <p class="state checking">Verifying…</p>
+      <p class="state verified">Verified. An invitation to the room has been sent to your Matrix account.</p>
+      <p class="state unsent">Verified, but the invitation was not sent.</p>
+      <p class="state failed">Not verified: <code id="reason"></code></p>
+      <p class="state error">Server error: <code id="status"></code></p>
+      <p class="state rejected">No response from a wallet: <code id="detail"></code></p>
+    </div>
+
+    <script type="module">
+      import { present, ServerError } from "/static/dc.js";
+
+      const gate = document.getElementById("gate");
+      const set = (state) => {
+        gate.dataset.state = state;
+      };
+
+      window.startCheck = async () => {
+        set("checking");
+        try {
+          const verdict = await present();
+          if (verdict.state === "verified" && verdict.admitted === true) {
+            set("verified");
+          } else if (verdict.state === "verified") {
+            set("unsent");
+          } else {
+            document.getElementById("reason").textContent =
+              verdict.reason ?? verdict.detail ?? "verification failed";
+            set("failed");
+          }
+        } catch (err) {
+          if (err instanceof ServerError) {
+            document.getElementById("status").textContent = err.message;
+            set("error");
+          } else {
+            document.getElementById("detail").textContent = String(err);
+            set("rejected");
+          }
+        }
+      };
+    </script>
+  </body>
+</html>

@@ -1,0 +1,212 @@
+name: synapse_age_gate
+
+services:
+  traefik:
+    image: traefik:v3.7.19@sha256:a6c0194dda77bcb804824580f36fa7edc56e315b1acfe933366c8b52844a78a4
+    restart: unless-stopped
+    command:
+      - --providers.docker=true
+      - --providers.docker.exposedbydefault=false
+      - --providers.docker.network=synapse_age_gate_matrix
+      # Only this project's containers. Another compose project on the same Docker
+      # host with Traefik labels would otherwise be routed to as well.
+      - --providers.docker.constraints=Label(`com.docker.compose.project`,`synapse_age_gate`)
+      - --providers.file.directory=/etc/traefik/dynamic
+      - --entrypoints.websecure.address=:443
+    ports:
+      - "443:443"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - ./traefik:/etc/traefik/dynamic:ro
+      - ${CERT_DIR:?set CERT_DIR to the directory holding cert.pem and key.pem}:/etc/traefik/certs:ro
+    networks:
+      matrix:
+        aliases:
+          - ${HOMESERVER_DOMAIN}
+          - ${SECOND_HOMESERVER_DOMAIN}
+          - ${ELEMENT_DOMAIN}
+          - ${VERIFICATION_DOMAIN}
+
+  homeserver-init:
+    image: &synapse matrixdotorg/synapse:v1.166.0@sha256:2cdc84f1de4687af89e4b7b1fe7b5f93e0ee7913243b63f79b05319cb6a8f525
+    entrypoint: ["/bin/sh", "-c", "[ -f /data/homeserver.yaml ] || exec /start.py generate"]
+    environment:
+      SYNAPSE_SERVER_NAME: ${HOMESERVER_DOMAIN:?set HOMESERVER_DOMAIN}
+      SYNAPSE_REPORT_STATS: "no"
+    volumes:
+      - homeserver:/data
+
+  homeserver:
+    build:
+      context: ..
+      dockerfile: example/synapse/Dockerfile
+      args:
+        SYNAPSE_IMAGE: *synapse
+    restart: unless-stopped
+    command:
+      - run
+      - --config-path=/data/homeserver.yaml
+      - --config-path=/config/shared.yaml
+      - --config-path=/config/gate.yaml
+    volumes:
+      - homeserver:/data
+    configs:
+      - source: synapse-shared
+        target: /config/shared.yaml
+      - source: synapse-gate
+        target: /config/gate.yaml
+    depends_on:
+      homeserver-init:
+        condition: service_completed_successfully
+    networks:
+      - matrix
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.homeserver.rule=Host(`${HOMESERVER_DOMAIN}`) && (PathPrefix(`/_matrix`) || PathPrefix(`/_synapse/client`) || PathPrefix(`/.well-known/matrix`))
+      - traefik.http.routers.homeserver.entrypoints=websecure
+      - traefik.http.routers.homeserver.tls=true
+      - traefik.http.services.homeserver.loadbalancer.server.port=8008
+
+  gate:
+    build: ../service
+    restart: unless-stopped
+    environment:
+      SYNAPSE_AGE_GATE_CONFIG: /etc/synapse-age-gate/config.toml
+      SYNAPSE_AGE_GATE_APP__CALLBACK_URL: http://homeserver:8008/_synapse/client/age_gate/callback
+      SYNAPSE_AGE_GATE_APP__SHARED_SECRET: ${GATE_SHARED_SECRET:?set GATE_SHARED_SECRET}
+      # The origin of the homeserver's public_baseurl, which the module expects in a token.
+      SYNAPSE_AGE_GATE_APP__AUDIENCE: https://${HOMESERVER_DOMAIN:?set HOMESERVER_DOMAIN}
+    volumes:
+      - ./gate-config.toml:/etc/synapse-age-gate/config.toml:ro
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    depends_on:
+      - verifier
+    networks:
+      - matrix
+      - verifier
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.gate.rule=Host(`${VERIFICATION_DOMAIN:?set VERIFICATION_DOMAIN}`)
+      - traefik.http.routers.gate.entrypoints=websecure
+      - traefik.http.routers.gate.tls=true
+      - traefik.http.services.gate.loadbalancer.server.port=8000
+
+  verifier:
+    image: ghcr.io/pipe23-org/zk-age-verifier:0.6.0@sha256:e7de2dca9333368be21206935d00236bedc5473ab72015a60966c238c4a6a41d
+    restart: unless-stopped
+    environment:
+      ZK_AGE_VERIFIER_CONFIG: /etc/zk-age-verifier/config.toml
+      ZK_AGE_VERIFIER_SERVICE__EXPECTED_ORIGIN: https://${VERIFICATION_DOMAIN:?set VERIFICATION_DOMAIN}
+    volumes:
+      - ./verifier-config.toml:/etc/zk-age-verifier/config.toml:ro
+      - ./anchors:/etc/zk-age-verifier/anchors:ro
+      - circuits:/home/app/.cache/zk-age-verifier/circuits
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    networks:
+      - verifier
+
+  element:
+    image: vectorim/element-web:v1.12.35@sha256:406b48b80153818284a235fa3600b2a5b5b6b0aa0e4ef4896b36d8d3461352f3
+    restart: unless-stopped
+    configs:
+      - source: element
+        target: /app/config.json
+    networks:
+      - matrix
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.element.rule=Host(`${ELEMENT_DOMAIN:?set ELEMENT_DOMAIN}`)
+      - traefik.http.routers.element.entrypoints=websecure
+      - traefik.http.routers.element.tls=true
+      - traefik.http.services.element.loadbalancer.server.port=80
+
+  second-homeserver-init:
+    image: *synapse
+    profiles: [federation]
+    entrypoint: ["/bin/sh", "-c", "[ -f /data/homeserver.yaml ] || exec /start.py generate"]
+    environment:
+      SYNAPSE_SERVER_NAME: ${SECOND_HOMESERVER_DOMAIN:?set SECOND_HOMESERVER_DOMAIN}
+      SYNAPSE_REPORT_STATS: "no"
+    volumes:
+      - second-homeserver:/data
+
+  second-homeserver:
+    image: *synapse
+    profiles: [federation]
+    restart: unless-stopped
+    command:
+      - run
+      - --config-path=/data/homeserver.yaml
+      - --config-path=/config/shared.yaml
+    volumes:
+      - second-homeserver:/data
+    configs:
+      - source: synapse-shared
+        target: /config/shared.yaml
+    depends_on:
+      second-homeserver-init:
+        condition: service_completed_successfully
+    networks:
+      - matrix
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.second-homeserver.rule=Host(`${SECOND_HOMESERVER_DOMAIN}`) && (PathPrefix(`/_matrix`) || PathPrefix(`/_synapse/client`) || PathPrefix(`/.well-known/matrix`))
+      - traefik.http.routers.second-homeserver.entrypoints=websecure
+      - traefik.http.routers.second-homeserver.tls=true
+      - traefik.http.services.second-homeserver.loadbalancer.server.port=8008
+
+configs:
+  synapse-shared:
+    content: |
+      serve_server_wellknown: true
+      trusted_key_servers: []
+      registration_shared_secret: "${REGISTRATION_SHARED_SECRET:?set REGISTRATION_SHARED_SECRET}"
+      enable_registration: false
+      report_stats: false
+      ip_range_whitelist:
+        - 172.31.23.0/24
+  synapse-gate:
+    content: |
+      modules:
+        - module: synapse_age_gate.module.AgeGate
+          config:
+            service_url: https://${VERIFICATION_DOMAIN:?set VERIFICATION_DOMAIN}
+            shared_secret: "${GATE_SHARED_SECRET:?set GATE_SHARED_SECRET}"
+            bouncer_user_id: "@age-check:${HOMESERVER_DOMAIN:?set HOMESERVER_DOMAIN}"
+            bouncer_display_name: Age Check
+  element:
+    content: |
+      {
+        "default_server_config": {
+          "m.homeserver": {
+            "base_url": "https://${HOMESERVER_DOMAIN:?set HOMESERVER_DOMAIN}",
+            "server_name": "${HOMESERVER_DOMAIN:?set HOMESERVER_DOMAIN}"
+          }
+        },
+        "features": {
+          "feature_ask_to_join": true
+        }
+      }
+
+networks:
+  matrix:
+    # ip_range_whitelist in synapse-shared names this subnet, so that the homeservers
+    # federate through Traefik's private address.
+    ipam:
+      config:
+        - subnet: 172.31.23.0/24
+  verifier:
+    internal: true
+
+volumes:
+  homeserver:
+  second-homeserver:
+  circuits:

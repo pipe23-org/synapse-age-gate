@@ -1,0 +1,3 @@
+{room_name} only admits accounts that have proved they are over 18.
+
+{verification_link}, or scan the code below with the phone that has your wallet.

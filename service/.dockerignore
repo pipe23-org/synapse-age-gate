@@ -1,0 +1,17 @@
+.git
+.venv
+__pycache__
+*.pyc
+.pytest_cache
+.mypy_cache
+.ruff_cache
+.coverage
+build
+dist
+site
+docs
+tests
+.github
+.env
+work
+anchors

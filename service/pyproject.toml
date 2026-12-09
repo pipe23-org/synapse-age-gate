@@ -1,0 +1,82 @@
+[build-system]
+
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+
+[project]
+name = "synapse-age-gate-service"
+version = "0.1.0"
+description = "Verification service that serves the age-proof page for synapse-age-gate and hands the result to the Synapse module"
+requires-python = ">=3.11"
+license = "Apache-2.0"
+authors = [{ name = "Nathan Schepers", email = "nathan@pipe23.org" }]
+dependencies = [
+    "fastapi",
+    "granian",
+    "pydantic-settings",
+    "structlog",
+    "httpx",
+]
+
+[project.urls]
+Homepage = "https://github.com/pipe23-org/synapse-age-gate"
+Repository = "https://github.com/pipe23-org/synapse-age-gate"
+Issues = "https://github.com/pipe23-org/synapse-age-gate/issues"
+
+[project.scripts]
+synapse-age-gate-service = "synapse_age_gate_service.__main__:main"
+
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/synapse_age_gate_service"]
+
+
+
+[dependency-groups]
+test = ["pytest>=8", "pytest-cov", "httpx", "pytest-asyncio"]
+dev = [
+    { include-group = "test" },
+    "ruff",
+    "mypy",
+    "interrogate",
+]
+
+[tool.ruff]
+line-length = 100
+src = ["src", "tests"]
+
+
+# Closed list via `select`, never `extend-select`: a ruff upgrade must not change
+# which rules run. Widen the list deliberately, per project.
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "D"]
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["D"]
+
+[tool.mypy]
+strict = true
+plugins = ["pydantic.mypy"]
+files = ["src", "tests"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+
+
+[tool.interrogate]
+fail-under = 100
+ignore-init-module = false
+
+[tool.coverage.run]
+branch = true
+source = ["synapse_age_gate_service"]
+
+[tool.coverage.report]
+fail_under = 100
+show_missing = true
+exclude_also = ["if TYPE_CHECKING:", "raise NotImplementedError", 'if __name__ == "__main__":']
