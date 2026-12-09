@@ -1,7 +1,0 @@
-# Build context of example/synapse/Dockerfile: the module distribution and nothing else.
-*
-!pyproject.toml
-!README.md
-!LICENSE
-!src
-**/__pycache__

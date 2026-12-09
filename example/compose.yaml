@@ -38,8 +38,7 @@ services:
 
   homeserver:
     build:
-      context: ..
-      dockerfile: example/synapse/Dockerfile
+      context: synapse
       args:
         SYNAPSE_IMAGE: *synapse
     restart: unless-stopped
@@ -68,7 +67,7 @@ services:
       - traefik.http.services.homeserver.loadbalancer.server.port=8008
 
   gate:
-    build: ../service
+    image: ghcr.io/pipe23-org/synapse-age-gate-service:0.1.0@sha256:6fc2ffd675f30b6311138fa66d2a62ccac8b26a8168d5f8ff268bab6fd622465
     restart: unless-stopped
     environment:
       SYNAPSE_AGE_GATE_CONFIG: /etc/synapse-age-gate/config.toml
