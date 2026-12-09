@@ -1,0 +1,4 @@
+# Verification service configuration for the compose stack. The keys whose values come from
+# .env are absent: compose supplies them as SYNAPSE_AGE_GATE_APP__* environment variables.
+[app]
+verifier_url = "http://verifier:8000"
